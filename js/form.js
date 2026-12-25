@@ -1,72 +1,70 @@
 import { initScale, resetScale } from './scale.js';
 import { resetEffects } from './effects.js';
 import { sendData } from './api.js';
-import { showMessage } from './messages.js';
+import { showMessage, isMessageVisible } from './messages.js';
+import { isEscapeKey } from './util.js';
 
 const DEFAULT_PREVIEW_SRC = 'img/upload-default-image.jpg';
+const MAX_HASHTAGS = 5;
+const MAX_HASHTAG_LENGTH = 20;
+const MAX_COMMENT_LENGTH = 140;
 
 const uploadForm = document.querySelector('.img-upload__form');
-const uploadInput = document.querySelector('.img-upload__input');
-const uploadOverlay = document.querySelector('.img-upload__overlay');
-const cancelButton = document.querySelector('#upload-cancel');
+const uploadInput = uploadForm.querySelector('.img-upload__input');
+const uploadOverlay = uploadForm.querySelector('.img-upload__overlay');
+const cancelButton = uploadForm.querySelector('#upload-cancel');
 const submitButton = uploadForm.querySelector('#upload-submit');
-const hashtagsInput = document.querySelector('.text__hashtags');
-const descriptionInput = document.querySelector('.text__description');
-const previewImg = document.querySelector('.img-upload__preview img');
-const effectPreviews = document.querySelectorAll('.effects__preview');
+const hashtagsInput = uploadForm.querySelector('.text__hashtags');
+const descriptionInput = uploadForm.querySelector('.text__description');
+const previewImage = uploadForm.querySelector('.img-upload__preview img');
+const effectPreviews = uploadForm.querySelectorAll('.effects__preview');
 
 let previewUrl = null;
+let onDocumentKeydown = null;
 
-// Инициализация Pristine
 const pristine = new Pristine(uploadForm, {
   classTo: 'img-upload__field-wrapper',
   errorTextParent: 'img-upload__field-wrapper',
 });
 
-// Валидация хэштегов (разные сообщения для разных ошибок, ТЗ 3.2)
-const validateHashtagsCount = (value) => {
-  if (!value.trim()) {
-    return true;
-  }
-  return value.trim().split(/\s+/).length <= 5;
-};
+const getHashtags = (value) => value.trim().split(/\s+/).filter(Boolean);
+
+const validateHashtagsCount = (value) => getHashtags(value).length <= MAX_HASHTAGS;
 
 const validateHashtagsDuplicates = (value) => {
-  if (!value.trim()) {
-    return true;
-  }
-  const hashtags = value.toLowerCase().trim().split(/\s+/);
-  return new Set(hashtags).size === hashtags.length;
+  const hashtags = getHashtags(value).map((hashtag) => hashtag.toLowerCase());
+  return hashtags.length === new Set(hashtags).size;
 };
 
 const validateHashtagsFormat = (value) => {
-  if (!value.trim()) {
-    return true;
-  }
-  const regex = /^#[a-zа-яё0-9]{1,19}$/i;
-  return value.trim().split(/\s+/).every((tag) => regex.test(tag));
+  const regex = new RegExp(`^#[a-zа-яё0-9]{1,${MAX_HASHTAG_LENGTH - 1}}$`, 'i');
+  return getHashtags(value).every((hashtag) => regex.test(hashtag));
 };
 
-const validateDescription = (value) => value.length <= 140;
+const validateDescription = (value) => value.length <= MAX_COMMENT_LENGTH;
 
 pristine.addValidator(hashtagsInput, validateHashtagsCount, 'Нельзя указать больше пяти хэш-тегов');
 pristine.addValidator(hashtagsInput, validateHashtagsDuplicates, 'Хэш-теги не должны повторяться');
 pristine.addValidator(hashtagsInput, validateHashtagsFormat, 'Неправильно введён хэш-тег');
 pristine.addValidator(descriptionInput, validateDescription, 'Комментарий не должен превышать 140 символов');
 
-const resetPreview = () => {
+const revokePreviewUrl = () => {
   if (previewUrl) {
     URL.revokeObjectURL(previewUrl);
     previewUrl = null;
   }
+};
 
-  previewImg.src = DEFAULT_PREVIEW_SRC;
+const resetPreview = () => {
+  revokePreviewUrl();
+
+  previewImage.src = DEFAULT_PREVIEW_SRC;
   effectPreviews.forEach((preview) => {
     preview.style.backgroundImage = '';
   });
 };
 
-const closeForm = () => {
+const closeUploadForm = () => {
   uploadOverlay.classList.add('hidden');
   document.body.classList.remove('modal-open');
 
@@ -78,32 +76,33 @@ const closeForm = () => {
   resetScale();
   resetEffects();
 
-  // eslint-disable-next-line no-use-before-define
-  document.removeEventListener('keydown', onEscKeyDown);
+  document.removeEventListener('keydown', onDocumentKeydown);
 };
 
-const onEscKeyDown = (evt) => {
+onDocumentKeydown = (evt) => {
   if (evt.target === hashtagsInput || evt.target === descriptionInput) {
     return;
   }
 
-  if (evt.key === 'Escape') {
-    closeForm();
+  if (isMessageVisible()) {
+    return;
+  }
+
+  if (isEscapeKey(evt)) {
+    closeUploadForm();
   }
 };
 
-uploadInput.addEventListener('change', () => {
+const onUploadInputChange = () => {
   if (uploadInput.files.length === 0) {
     return;
   }
 
-  if (previewUrl) {
-    URL.revokeObjectURL(previewUrl);
-  }
+  revokePreviewUrl();
 
   previewUrl = URL.createObjectURL(uploadInput.files[0]);
 
-  previewImg.src = previewUrl;
+  previewImage.src = previewUrl;
 
   effectPreviews.forEach((preview) => {
     preview.style.backgroundImage = `url("${previewUrl}")`;
@@ -111,15 +110,18 @@ uploadInput.addEventListener('change', () => {
 
   uploadOverlay.classList.remove('hidden');
   document.body.classList.add('modal-open');
-  document.addEventListener('keydown', onEscKeyDown);
+  document.addEventListener('keydown', onDocumentKeydown);
 
   initScale();
   resetEffects();
-});
+};
 
-cancelButton.addEventListener('click', closeForm);
+const onCancelButtonClick = (evt) => {
+  evt.preventDefault();
+  closeUploadForm();
+};
 
-uploadForm.addEventListener('submit', (evt) => {
+const onFormSubmit = (evt) => {
   evt.preventDefault();
 
   if (!pristine.validate()) {
@@ -132,7 +134,7 @@ uploadForm.addEventListener('submit', (evt) => {
 
   sendData(formData)
     .then(() => {
-      closeForm();
+      closeUploadForm();
       showMessage('success');
     })
     .catch(() => {
@@ -141,4 +143,8 @@ uploadForm.addEventListener('submit', (evt) => {
     .finally(() => {
       submitButton.disabled = false;
     });
-});
+};
+
+uploadInput.addEventListener('change', onUploadInputChange);
+cancelButton.addEventListener('click', onCancelButtonClick);
+uploadForm.addEventListener('submit', onFormSubmit);
